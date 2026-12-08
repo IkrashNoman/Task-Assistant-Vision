@@ -1,0 +1,525 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Glasses View</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; touch-action: manipulation; }
+  video { display: none; }
+  #start { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #000; z-index: 5; }
+  #start button { font-size: 20px; padding: 18px 28px; border: 0; border-radius: 12px; background: #5ae682; color: #111; }
+  #status { position: fixed; top: 0; left: 0; right: 0; padding: 10px 14px; background: rgba(0,0,0,.5); color: #ffdc78; font-size: 15px; z-index: 3; }
+  #status a { color: #ffdc78; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; padding: 10px; background: rgba(0,0,0,.45); z-index: 3; padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+  #bar button { padding: 10px 14px; border: 0; border-radius: 10px; background: #fff; color: #111; font-size: 15px; }
+</style>
+</head>
+<body>
+<video id="video" playsinline muted></video>
+<canvas id="cv"></canvas>
+<div id="status"></div>
+<div id="bar">
+  <button data-cmd="search">Search</button>
+  <button data-cmd="google">Google</button>
+  <button data-cmd="lens">Lens</button>
+  <button data-cmd="record">Record</button>
+  <button data-cmd="read">Read</button>
+  <button data-cmd="close">Close</button>
+</div>
+<div id="start"><button id="go">Start camera</button></div>
+
+<script>
+const SW = 640;
+const $ = id => document.getElementById(id);
+const video = $("video"), cv = $("cv"), ctx = cv.getContext("2d");
+const S = { task: "", boxes: [], query: "", results: [], showResults: false, searchFor: "", busy: false };
+let layout = { dx: 0, dy: 0, scale: 1 };
+let recorder = null, chunks = [], rec = null, listening = false;
+const NUM = { one: 1, two: 2, to: 2, too: 2, three: 3, four: 4, for: 4, five: 5 };
+
+function setStatus(t) { $("status").textContent = t; }
+function resize() { cv.width = innerWidth; cv.height = innerHeight; }
+
+// ---------- Start ----------
+$("go").onclick = start;
+
+async function start() {
+  if (!window.isSecureContext) {
+    setStatus("Camera blocked: this page is not HTTPS. Use the ngrok https:// address.");
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    setStatus("This browser cannot access the camera. Open the page in Chrome.");
+    return;
+  }
+  setStatus("Requesting camera permission...");
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "environment" } }, audio: false,
+    });
+    video.srcObject = stream;
+    await video.play();
+  } catch (e) {
+    setStatus("Camera error: " + e.name + " - " + e.message);
+    return;
+  }
+  $("start").style.display = "none";
+  keepAwake();
+  resize();
+  addEventListener("resize", resize);
+  setInterval(detect, 700);
+  startVoice();
+  requestAnimationFrame(loop);
+}
+
+// ---------- Drawing (camera + overlays on one canvas, so Record and Lens capture it) ----------
+function loop() { draw(); requestAnimationFrame(loop); }
+
+function drawTag(text, x, y, bg, fg) {
+  ctx.font = "bold 18px system-ui";
+  const t = text.length > 34 ? text.slice(0, 33) + "…" : text;
+  const w = ctx.measureText(t).width + 16, h = 30;
+  const top = Math.max(y - h - 4, 0);
+  ctx.fillStyle = bg;
+  ctx.fillRect(x, top, w, h);
+  ctx.fillStyle = fg;
+  ctx.fillText(t, x + 8, top + 21);
+  return top;
+}
+
+function draw() {
+  const W = cv.width, H = cv.height;
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, W, H);
+  if (!video.videoWidth) return;
+
+  const va = video.videoWidth / video.videoHeight, ca = W / H;
+  let dw = W, dh = H, dx = 0, dy = 0;
+  if (va > ca) { dh = W / va; dy = (H - dh) / 2; } else { dw = H * va; dx = (W - dw) / 2; }
+  ctx.drawImage(video, dx, dy, dw, dh);
+  const scale = dw / SW;
+  layout = { dx, dy, scale };
+
+  for (const b of S.boxes) {
+    const x1 = dx + b.x1 * scale, y1 = dy + b.y1 * scale;
+    const x2 = dx + b.x2 * scale, y2 = dy + b.y2 * scale;
+    const useful = !!b.action;
+
+    ctx.strokeStyle = useful ? "#5ae682" : "#ffdc78";
+    ctx.lineWidth = useful ? 4 : 2;
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+
+    const top = drawTag(b.name, x1, y1, "#ffdc78", "#111");
+    if (useful) drawTag(b.action, x1, top, "#5ae682", "#111");
+  }
+
+  if (S.showResults && S.results.length) drawResults(W, H);
+
+  if (recorder && recorder.state === "recording") {
+    ctx.fillStyle = "#f33";
+    ctx.beginPath(); ctx.arc(W - 30, 30, 9, 0, Math.PI * 2); ctx.fill();
+    ctx.font = "bold 16px system-ui"; ctx.fillText("REC", W - 70, 36);
+  }
+}
+
+function drawResults(W, H) {
+  const portrait = W < H;
+  const reserve = 110;
+  let x0, y0, w, h;
+  if (portrait) { x0 = 10; y0 = H * 0.38; w = W - 20; h = H - reserve - y0; }
+  else          { x0 = W * 0.6; y0 = 60; w = W * 0.4 - 10; h = H - reserve - y0; }
+
+  ctx.globalAlpha = 0.6;
+  ctx.fillStyle = "#141414";
+  ctx.fillRect(x0, y0, w, h);
+  ctx.globalAlpha = 1;
+
+  let y = y0 + 30;
+  ctx.fillStyle = "#ffdc78";
+  ctx.font = "bold 18px system-ui";
+  ctx.fillText(clip("Results: " + S.searchFor, w - 24), x0 + 12, y);
+  y += 28;
+
+  for (const [i, r] of S.results.entries()) {
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 16px system-ui";
+    for (const line of wrap(`${i + 1}. ${r.title}`, w - 24).slice(0, 2)) {
+      if (y > y0 + h - 10) return;
+      ctx.fillText(line, x0 + 12, y); y += 20;
+    }
+    ctx.fillStyle = "#bbb";
+    ctx.font = "14px system-ui";
+    for (const line of wrap(r.body, w - 24).slice(0, 2)) {
+      if (y > y0 + h - 10) return;
+      ctx.fillText(line, x0 + 12, y); y += 17;
+    }
+    y += 10;
+  }
+}
+
+function wrap(text, maxW) {
+  const words = (text || "").split(/\s+/);
+  const lines = [];
+  let line = "";
+  for (const word of words) {
+    const test = line ? line + " " + word : word;
+    if (ctx.measureText(test).width > maxW && line) { lines.push(line); line = word; }
+    else line = test;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+function clip(text, maxW) {
+  let t = text;
+  while (ctx.measureText(t + "…").width > maxW && t.length) t = t.slice(0, -1);
+  return t === text ? text : t + "…";
+}
+
+// ---------- Detection ----------
+async function detect() {
+  if (S.busy || !video.videoWidth) return;
+  S.busy = true;
+  try {
+    const c = document.createElement("canvas");
+    c.width = SW;
+    c.height = Math.round(SW * video.videoHeight / video.videoWidth);
+    c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
+    const res = await fetch("/detect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ image: c.toDataURL("image/jpeg", 0.7), task: S.task }),
+    });
+    const d = await res.json();
+    S.boxes = d.boxes || [];
+    S.query = d.query || S.task;
+  } catch (e) {
+    setStatus("Connection problem: " + e.message);
+  }
+  S.busy = false;
+}
+
+cv.addEventListener("pointerdown", e => {
+  const { dx, dy, scale } = layout;
+  for (const b of S.boxes) {
+    if (!b.action) continue;
+    const x1 = dx + b.x1 * scale, y1 = dy + b.y1 * scale;
+    const x2 = dx + b.x2 * scale, y2 = dy + b.y2 * scale;
+    if (e.clientX >= x1 && e.clientX <= x2 && e.clientY >= y1 && e.clientY <= y2) {
+      search(`${S.task} ${b.name}`.trim());
+      return;
+    }
+  }
+});
+
+// ---------- Actions ----------
+async function search(q) {
+  if (!q) { setStatus("Say a task first, for example: task write an assignment."); return; }
+  setStatus("Searching: " + q);
+  try {
+    const r = await fetch("/search", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: q }),
+    });
+    const d = await r.json();
+    S.results = d.results || [];
+    S.searchFor = q;
+    S.showResults = true;
+    setStatus(d.error ? "Search error: " + d.error
+      : `${S.results.length} results. Say "open 1" or "read results".`);
+  } catch (e) {
+    setStatus("Search failed: " + e.message);
+  }
+}
+
+function openLink(url, text) {
+  const w = window.open(url, "_blank");
+  if (w) return;
+  const s = $("status");
+  s.textContent = "";
+  const a = document.createElement("a");
+  a.href = url; a.target = "_blank"; a.textContent = "Tap to open: " + text;
+  s.appendChild(a);
+}
+
+function googleIt() {
+  const q = S.query || S.task;
+  if (!q) { setStatus("Say a task first."); return; }
+  openLink("https://www.google.com/search?q=" + encodeURIComponent(q), "Google results");
+}
+
+function openResult(n) {
+  const r = S.results[n - 1];
+  if (!r) { setStatus("No result number " + n + "."); return; }
+  openLink(r.url, "Result " + n);
+}
+
+async function openLens() {
+  const blob = await rawFrameBlob();
+  if (!blob) { setStatus("No camera frame yet."); return; }
+  const file = new File([blob], "snapshot.jpg", { type: "image/jpeg" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: "Google Lens" }); return; }
+    catch (e) { /* cancelled, fall through */ }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "lens-snapshot.jpg";
+  a.click();
+  openLink("https://lens.google.com/", "Google Lens (upload the saved snapshot)");
+}
+
+function rawFrameBlob() {
+  return new Promise(resolve => {
+    if (!video.videoWidth) return resolve(null);
+    const c = document.createElement("canvas");
+    c.width = video.videoWidth; c.height = video.videoHeight;
+    c.getContext("2d").drawImage(video, 0, 0);
+    c.toBlob(resolve, "image/jpeg", 0.92);
+  });
+}
+
+let micStream = null;
+
+async function getMic() {
+  if (micStream) return micStream;
+  micStream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true },
+  });
+  return micStream;
+}
+
+async function startRecording() {
+  if (recorder && recorder.state === "recording") { setStatus("Already recording."); return; }
+  let audioTrack = null;
+  try {
+    const mic = await getMic();
+    audioTrack = mic.getAudioTracks()[0];
+  } catch (e) {
+    setStatus("Microphone not available for recording: " + e.name);
+    return;
+  }
+  const videoStream = cv.captureStream(15);
+  const stream = new MediaStream([...videoStream.getVideoTracks(), audioTrack]);
+
+  const mp4 = MediaRecorder.isTypeSupported("video/mp4");
+  const type = mp4 ? "video/mp4" : "video/webm";
+  chunks = [];
+  recorder = new MediaRecorder(stream, { mimeType: type });
+  recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  recorder.onstop = saveRecording;
+  recorder.start(1000);
+  setStatus("Recording with video and voice. Say 'stop record' to finish.");
+}
+
+async function saveRecording() {
+  const type = recorder.mimeType || "video/webm";
+  const blob = new Blob(chunks, { type });
+  if (type.includes("mp4")) {
+    download(blob, "mp4");
+    return;
+  }
+  // WebM from this browser: convert to MP4 on the server
+  setStatus("Converting to MP4...");
+  try {
+    const fd = new FormData();
+    fd.append("video", blob, "recording.webm");
+    const r = await fetch("/convert", { method: "POST", body: fd });
+    if (!r.ok) throw new Error(await r.text());
+    download(await r.blob(), "mp4");
+  } catch (e) {
+    setStatus("MP4 conversion failed, saving WebM: " + e.message.slice(0, 80));
+    download(blob, "webm");
+  }
+}
+
+function download(blob, ext) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `glasses-${Date.now()}.${ext}`;
+  a.click();
+  setStatus("Recording saved as ." + ext + " in your downloads.");
+}
+
+function stopRecording() {
+  if (recorder && recorder.state === "recording") recorder.stop();
+  else setStatus("Not recording.");
+}
+
+async function keepAwake() {
+  try { await navigator.wakeLock.request("screen"); } catch (_) {}
+}
+
+// ---------- Voice: wake phrase, session mode, parallel tasks ----------
+// ---------- Voice: wake phrase, session mode, parallel tasks ----------
+const WAKE_RE = /\b(hi|hey|hay|high|hello)[,.\s]+(glass|glasses|glases|glaze)\b/i;
+const SESSION_MS = 20000;
+const CHAT = [];
+let speaking = false, session = false, lastCmd = 0, restartTimer = null;
+let micRunning = false, lastResultAt = Date.now();
+
+function startVoice() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { setStatus("Voice is not supported here. Open this page in Chrome."); return; }
+  rec = new SR();
+  rec.continuous = true;
+  rec.interimResults = false;
+  rec.maxAlternatives = 3;
+  rec.lang = "en-US";
+
+  rec.onstart = () => { micRunning = true; setStatus('Listening. Say "Hi Glasses" and then a command.'); };
+  rec.onresult = e => {
+    lastResultAt = Date.now();
+    if (speaking) return;
+    const r = e.results[e.results.length - 1];
+    let text = r[0].transcript.trim();
+    for (let i = 0; i < r.length; i++) {
+      if (WAKE_RE.test(r[i].transcript)) { text = r[i].transcript.trim(); break; }
+    }
+    onHeard(text);
+  };
+  rec.onend = () => { micRunning = false; scheduleRestart(); };
+  rec.onerror = e => {
+    micRunning = false;
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+      listening = false;
+      setStatus("Microphone blocked. Allow the mic for this site in Chrome settings, then reload.");
+      return;
+    }
+    if (e.error !== "no-speech" && e.error !== "aborted") setStatus("Mic error: " + e.error);
+  };
+
+  listening = true;
+  scheduleRestart(0);
+  setInterval(checkSession, 1000);
+}
+
+function scheduleRestart(delay = 300) {
+  if (!listening || speaking || micRunning) return;
+  clearTimeout(restartTimer);
+  restartTimer = setTimeout(() => {
+    if (micRunning || speaking) return;
+    try { rec.start(); } catch (_) {}
+  }, delay);
+}
+
+function onHeard(text) {
+  setStatus("Heard: \"" + text + "\"");   // shows exactly what the phone understood
+  const m = text.match(WAKE_RE);
+  if (m) {
+    session = true;
+    lastCmd = Date.now();
+    const rest = text.slice(m.index + m[0].length).replace(/^[\s,.!?]+/, "").trim();
+    if (!rest) { say("Yes?"); return; }
+    return handle(rest);
+  }
+  if (session) return handle(text);
+  // no wake phrase and no open session: stay quiet, the status line shows what was heard
+}
+
+function handle(cmd) {
+  lastCmd = Date.now();
+  route(cmd);
+}
+
+function checkSession() {
+  if (session && Date.now() - lastCmd > SESSION_MS) {
+    session = false;
+    setStatus('Session ended. Say "Hi Glasses" to start.');
+  }
+  // Watchdog: if the speech engine silently stopped, start it again
+  if (listening && !speaking && !micRunning && Date.now() - lastResultAt > 1500) {
+    scheduleRestart(0);
+  }
+  if (speaking && !speechSynthesis.speaking) {
+    speaking = false;
+    scheduleRestart(300);
+  }
+}
+
+function route(cmd) {
+  const t = cmd.toLowerCase().trim();
+  setStatus("Command: " + cmd);
+
+  if (/\bstop (the )?record/.test(t)) return stopRecording();
+  if (/\brecord/.test(t)) return startRecording();
+  if (/\bgoogle/.test(t)) return googleIt();
+  if (/\blens\b/.test(t)) return openLens();
+  if (/^read/.test(t)) return readResults();
+  if (/^(close|hide)/.test(t)) { S.showResults = false; return; }
+  if (/^task /.test(t)) { S.task = cmd.slice(5).trim(); setStatus("Task: " + S.task); return; }
+  if (/^search/.test(t)) {
+    const rest = cmd.slice(6).replace(/^\s*for\s+/i, "").trim();
+    return search(rest || S.query || S.task);
+  }
+  if (/^(open|number)\b/.test(t)) {
+    for (const w of t.split(/\s+/)) {
+      const n = /^\d+$/.test(w) ? Number(w) : NUM[w];
+      if (n) return openResult(n);
+    }
+    return say("Which number? Say open 1, open 2, and so on.");
+  }
+  if (/^(quit|exit|goodbye|stop listening|turn off)\b/.test(t)) {
+    session = false;
+    return say("Goodbye. Say Hi Glasses to wake me again.");
+  }
+  chatWith(cmd);
+}
+
+async function chatWith(text) {
+  CHAT.push({ role: "user", content: text });
+  if (CHAT.length > 20) CHAT.splice(0, CHAT.length - 20);
+  setStatus("Thinking...");
+  const objects = [...new Set(S.boxes.map(b => b.name))];
+  try {
+    const r = await fetch("/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ history: CHAT, task: S.task, objects }),
+    });
+    const d = await r.json();
+    CHAT.push({ role: "assistant", content: d.reply });
+    if (CHAT.length > 20) CHAT.splice(0, CHAT.length - 20);
+    setStatus(d.reply);
+    say(d.reply);
+  } catch (e) {
+    setStatus("Chat error: " + e.message);
+  }
+}
+
+function say(text) {
+  if (!("speechSynthesis" in window)) return;
+  speaking = true;
+  clearTimeout(restartTimer);
+  try { rec.abort(); } catch (_) {}
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  const done = () => { speaking = false; scheduleRestart(400); };
+  u.onend = done;
+  u.onerror = done;
+  speechSynthesis.speak(u);
+}
+
+function readResults() {
+  if (!S.results.length) { say("There are no results to read."); return; }
+  say(S.results.slice(0, 3).map((r, i) => `Result ${i + 1}. ${r.title}`).join(". "));
+}
+
+// ---------- Toolbar buttons (same actions as voice) ----------
+document.querySelectorAll("#bar button").forEach(btn => {
+  btn.onclick = () => {
+    const cmd = btn.dataset.cmd;
+    if (cmd === "search") search(S.task);
+    if (cmd === "google") googleIt();
+    if (cmd === "lens") openLens();
+    if (cmd === "record") (recorder && recorder.state === "recording") ? stopRecording() : startRecording();
+    if (cmd === "read") readResults();
+    if (cmd === "close") S.showResults = false;
+  };
+});
+</script>
+</body>
+</html>
