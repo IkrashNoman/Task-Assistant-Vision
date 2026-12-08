@@ -1,0 +1,18 @@
+# Web framework
+flask>=3.0.0
+
+# Environment variables
+python-dotenv>=1.0.0
+
+# Groq API client (LLM + chat)
+groq>=0.11.0
+
+# Object detection (also installs torch, Pillow, etc.)
+ultralytics>=8.3.0
+
+# Explicitly required in server.py (ultralytics usually pulls this too)
+opencv-python>=4.9.0
+numpy>=1.26.0
+
+# Web search fallback for /search
+ddgs>=9.0.0
