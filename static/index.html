@@ -3,55 +3,1428 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Glasses View</title>
+<title>AiGet+ — Verified Knowledge Prototype</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: system-ui, sans-serif; }
-  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; touch-action: manipulation; }
+  :root {
+    --bg: #070b0f;
+    --surface: rgba(14, 19, 25, 0.88);
+    --surface-solid: #111820;
+    --border: rgba(255, 255, 255, 0.16);
+    --text: #f5f7fa;
+    --muted: #b7c2cc;
+    --sourced: #5ae682;
+    --sourced-bg: rgba(90, 230, 130, 0.16);
+    --check: #ffdc78;
+    --check-bg: rgba(255, 220, 120, 0.18);
+    --unverified: #ff7b7b;
+    --unverified-bg: rgba(255, 107, 107, 0.18);
+    --accent: #7ec8ff;
+    --radius: 14px;
+    --font-base: 15px;
+    --btn-min: 44px;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size: var(--font-base);
+    overflow: hidden;
+  }
+
+  /* Simple Mode (UR7 / Priority 8 — for low-familiarity users like Persona B / P4) */
+  body.simple-mode {
+    --font-base: 17px;
+    --btn-min: 52px;
+  }
+  body.simple-mode .adv-only { display: none !important; }
+  body.simple-mode #cards { max-width: 440px; }
+  body.simple-mode .card-meta { display: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+    }
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px; height: 1px;
+    padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0);
+    white-space: nowrap; border: 0;
+  }
+
   video { display: none; }
-  #start { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #000; z-index: 5; }
-  #start button { font-size: 20px; padding: 18px 28px; border: 0; border-radius: 12px; background: #5ae682; color: #111; }
-  #status { position: fixed; top: 0; left: 0; right: 0; padding: 10px 14px; background: rgba(0,0,0,.5); color: #ffdc78; font-size: 15px; z-index: 3; }
-  #status a { color: #ffdc78; }
-  #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; padding: 10px; background: rgba(0,0,0,.45); z-index: 3; padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
-  #bar button { padding: 10px 14px; border: 0; border-radius: 10px; background: #fff; color: #111; font-size: 15px; }
+  canvas#cv {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    touch-action: manipulation;
+    background: #070b0f;
+  }
+
+  /* Top HUD Bar */
+  #hud-top {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    padding-top: calc(8px + env(safe-area-inset-top));
+    background: linear-gradient(to bottom, rgba(5, 8, 12, 0.92), rgba(5, 8, 12, 0.6));
+    border-bottom: 1px solid var(--border);
+    z-index: 10;
+  }
+  .hud-brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+  }
+  .brand-pill {
+    background: var(--sourced);
+    color: #0b1116;
+    font-size: 12px;
+    font-weight: 800;
+    padding: 2px 7px;
+    border-radius: 999px;
+  }
+  #status {
+    flex: 1 1 200px;
+    min-width: 140px;
+    color: var(--check);
+    font-size: 0.92rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #status a { color: var(--check); }
+  .hud-chips {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 32px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text);
+    font-size: 0.82rem;
+    font-weight: 600;
+  }
+  button.chip { cursor: pointer; }
+  button.chip[aria-pressed="true"] {
+    background: var(--check);
+    color: #111;
+    border-color: var(--check);
+  }
+  .chip.budget-full {
+    border-color: var(--unverified);
+    color: var(--unverified);
+  }
+
+  /* Proactive Knowledge Cards Overlay (FR4: max 2 cards) */
+  #cards {
+    position: fixed;
+    top: 112px;
+    right: 12px;
+    width: min(390px, calc(100vw - 24px));
+    max-height: calc(100vh - 180px);
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    z-index: 8;
+    pointer-events: none;
+  }
+  .k-card {
+    pointer-events: auto;
+    background: var(--surface);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--border);
+    border-left: 5px solid var(--check);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  }
+  .k-card.conf-sourced { border-left-color: var(--sourced); }
+  .k-card.conf-check { border-left-color: var(--check); }
+  .k-card.conf-unverified { border-left-color: var(--unverified); }
+
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.15px;
+  }
+  .badge-sourced { background: var(--sourced-bg); color: var(--sourced); border: 1px solid rgba(90, 230, 130, 0.45); }
+  .badge-check { background: var(--check-bg); color: var(--check); border: 1px solid rgba(255, 220, 120, 0.45); }
+  .badge-unverified { background: var(--unverified-bg); color: var(--unverified); border: 1px solid rgba(255, 107, 107, 0.45); }
+
+  .card-meta {
+    font-size: 0.75rem;
+    color: var(--muted);
+    text-transform: capitalize;
+  }
+  .card-title {
+    margin: 0 0 4px;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .card-summary {
+    margin: 0 0 8px;
+    font-size: 0.92rem;
+    line-height: 1.4;
+    color: #e6edf3;
+  }
+  .safety-banner {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 8px;
+    padding: 7px 10px;
+    border-radius: 10px;
+    background: rgba(255, 107, 107, 0.16);
+    border: 1px solid rgba(255, 107, 107, 0.5);
+    color: #ffb3b3;
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+  .card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: var(--btn-min);
+    padding: 8px 13px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--text);
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn:hover { background: rgba(255, 255, 255, 0.18); }
+  .btn-primary {
+    background: var(--sourced);
+    color: #0b1116;
+    border-color: var(--sourced);
+  }
+  .btn-primary:hover { background: #74ed97; }
+  .btn-warn {
+    background: var(--check);
+    color: #111;
+    border-color: var(--check);
+  }
+  .btn-warn:hover { background: #ffe79e; }
+  .btn-sm {
+    min-height: 36px;
+    padding: 6px 10px;
+    font-size: 0.82rem;
+  }
+  .card-dismiss-x {
+    background: transparent;
+    border: 0;
+    color: var(--muted);
+    font-size: 20px;
+    line-height: 1;
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .card-dismiss-x:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+
+  /* Progressive disclosure sub-panels inside card */
+  .sub-panel {
+    margin-top: 8px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    background: rgba(0, 0, 0, 0.35);
+    border: 1px solid var(--border);
+    font-size: 0.85rem;
+    line-height: 1.45;
+  }
+  .sub-panel a { color: var(--accent); word-break: break-word; }
+
+  /* Quiet/Paused Banner */
+  #paused-pill {
+    position: fixed;
+    top: 72px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: none;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 16px;
+    border-radius: 999px;
+    background: var(--surface-solid);
+    border: 1px solid var(--check);
+    color: var(--check);
+    font-weight: 700;
+    z-index: 9;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  }
+  #paused-pill.visible { display: inline-flex; }
+
+  /* 10-second Undo Toast (FR5 / Shneiderman rules 3 & 4) */
+  #undo-toast {
+    position: fixed;
+    left: 50%;
+    bottom: 84px;
+    transform: translateX(-50%);
+    display: none;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px;
+    width: min(440px, calc(100vw - 24px));
+    border-radius: 12px;
+    background: #1a2430;
+    border: 1px solid var(--accent);
+    color: var(--text);
+    z-index: 15;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  }
+  #undo-toast.visible { display: flex; }
+  #undo-text { flex: 1; font-size: 0.9rem; }
+  #undo-bar-wrap {
+    height: 3px;
+    width: 100%;
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 2px;
+    margin-top: 4px;
+    overflow: hidden;
+  }
+  #undo-bar {
+    height: 100%;
+    width: 100%;
+    background: var(--accent);
+  }
+
+  /* Bottom Action Bar (FR9: touch/click equivalents for every voice command) */
+  #bar {
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    padding-bottom: calc(10px + env(safe-area-inset-bottom));
+    background: linear-gradient(to top, rgba(5, 8, 12, 0.95), rgba(5, 8, 12, 0.72));
+    border-top: 1px solid var(--border);
+    z-index: 10;
+  }
+  #bar button {
+    min-height: var(--btn-min);
+    padding: 9px 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: #18222c;
+    color: var(--text);
+    font-size: 0.92rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  #bar button:hover { background: #243240; }
+  #bar button.active {
+    background: var(--check);
+    color: #111;
+    border-color: var(--check);
+  }
+
+  /* Drawers / Modals (Source Card, History & Digest, Settings/Profile) */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.68);
+    padding: 16px;
+    z-index: 25;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-panel {
+    width: min(560px, 100%);
+    max-height: min(86vh, 720px);
+    overflow-y: auto;
+    background: var(--surface-solid);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 18px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+  }
+  .modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 10px;
+  }
+  .modal-head h2 { margin: 0; font-size: 1.15rem; }
+  .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+  .field label { font-weight: 600; font-size: 0.92rem; color: var(--text); }
+  .field small { color: var(--muted); font-size: 0.82rem; }
+  input[type="text"], input[type="number"], textarea, select {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: #0b1116;
+    color: var(--text);
+    font: inherit;
+  }
+
+  .tabs { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+  .tab {
+    min-height: 36px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .tab[aria-selected="true"] {
+    background: var(--accent);
+    color: #0b1116;
+    border-color: var(--accent);
+  }
+  .history-item {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+    background: rgba(255, 255, 255, 0.04);
+  }
+  .history-empty { color: var(--muted); padding: 18px 0; text-align: center; }
+
+  /* Start Screen */
+  #start {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: radial-gradient(circle at top, #13202c 0%, #070b0f 70%);
+    z-index: 30;
+  }
+  .start-card {
+    width: min(460px, 100%);
+    background: var(--surface-solid);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 26px 24px;
+    text-align: center;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  }
+  .start-card h1 { margin: 8px 0 6px; font-size: 1.6rem; }
+  .start-card p { margin: 0 0 18px; color: var(--muted); line-height: 1.5; }
+  .start-actions { display: flex; flex-direction: column; gap: 10px; }
+  #start-error {
+    margin-top: 12px;
+    color: var(--unverified);
+    font-size: 0.88rem;
+    min-height: 1.2em;
+  }
+  .hint-line {
+    margin-top: 14px;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+
+  /* Demo Scene Selector (shown ONLY when Demo View without camera is active) */
+  #demo-strip {
+    position: fixed;
+    top: 112px;
+    left: 12px;
+    display: none;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    z-index: 8;
+    max-width: min(260px, calc(100vw - 24px));
+  }
+  #demo-strip.visible { display: flex; }
+  #demo-strip-title { font-size: 0.78rem; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; }
+
+  @media (max-width: 720px) {
+    #bar {
+      flex-wrap: nowrap;
+      justify-content: flex-start;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    #bar button { flex: 0 0 auto; }
+    #cards {
+      top: auto;
+      bottom: 84px;
+      left: 10px;
+      right: 10px;
+      width: auto;
+      max-height: 52vh;
+    }
+    #demo-strip {
+      top: 96px;
+      left: 10px;
+      flex-direction: row;
+      flex-wrap: wrap;
+      max-width: calc(100vw - 20px);
+    }
+    #demo-strip-title { width: 100%; }
+  }
 </style>
 </head>
 <body>
 <video id="video" playsinline muted></video>
-<canvas id="cv"></canvas>
-<div id="status"></div>
-<div id="bar">
-  <button data-cmd="search">Search</button>
-  <button data-cmd="google">Google</button>
-  <button data-cmd="lens">Lens</button>
-  <button data-cmd="record">Record</button>
-  <button data-cmd="read">Read</button>
-  <button data-cmd="close">Close</button>
+<canvas id="cv" aria-label="AiGet+ live camera and object detection overlay"></canvas>
+
+<header id="hud-top">
+  <div class="hud-brand">
+    <span class="brand-pill">AiGet+</span>
+    <span class="sr-only">Verified knowledge mode</span>
+  </div>
+  <div id="status" role="status" aria-live="polite">Ready.</div>
+  <div class="hud-chips">
+    <span id="budget-chip" class="chip" title="Hourly attention budget (max proactive items per hour)">Budget: 0 / 4</span>
+    <button id="quiet-toggle" class="chip" type="button" aria-pressed="false" title="Quiet mode suppresses non-critical items">Quiet</button>
+    <button id="simple-toggle" class="chip" type="button" aria-pressed="false" title="Simple interface mode with larger buttons and fewer options">Simple</button>
+  </div>
+  <form id="task-bar" style="width:100%; display:flex; gap:6px; align-items:center; margin-top:4px;">
+    <label for="quick-task" class="sr-only">Active task</label>
+    <input id="quick-task" type="text" placeholder="Type a task (e.g., do my assignment, drink water, run my code)..." style="flex:1; min-height:36px; padding:6px 10px; font-size:0.88rem;">
+    <button type="submit" class="btn btn-sm btn-primary" style="min-height:36px;">Set task</button>
+    <button type="button" id="clear-task" class="btn btn-sm" style="min-height:36px;">Clear</button>
+  </form>
+</header>
+
+<div id="paused-pill" role="status" aria-live="polite">
+  <span>Paused — alerts muted</span>
+  <button id="resume-inline" class="btn btn-sm btn-primary" type="button">Resume</button>
 </div>
-<div id="start"><button id="go">Start camera</button></div>
+
+<!-- Only visible in Demo View (no camera fallback for laptop/classroom testing) -->
+<aside id="demo-strip" aria-label="Demo objects without camera">
+  <div id="demo-strip-title">Demo view (no camera)</div>
+  <button class="btn btn-sm" type="button" data-demo="potted plant">Potted plant (Pet)</button>
+  <button class="btn btn-sm" type="button" data-demo="bottle">Bottle (Medicine)</button>
+  <button class="btn btn-sm" type="button" data-demo="cup">Cup (Food safety)</button>
+  <button class="btn btn-sm" type="button" data-demo="laptop">Laptop (General)</button>
+  <button class="btn btn-sm" type="button" data-demo="book">Book (Unverified)</button>
+</aside>
+
+<!-- Proactive Knowledge Cards (FR4: max 2 cards displayed at once) -->
+<main id="cards" aria-label="Proactive knowledge items" aria-live="polite"></main>
+
+<!-- 10-second Undo Bar (FR5) -->
+<div id="undo-toast" role="status" aria-live="assertive">
+  <div style="flex:1">
+    <div id="undo-text">Item dismissed.</div>
+    <div id="undo-bar-wrap"><div id="undo-bar"></div></div>
+  </div>
+  <button id="undo-btn" class="btn btn-sm btn-warn" type="button">Undo</button>
+</div>
+
+<!-- Bottom Action Bar (FR9: physical/touch alternative to every voice command) -->
+<nav id="bar" aria-label="Assistant controls">
+  <button data-cmd="pause" id="btn-pause" type="button" aria-pressed="false">Pause</button>
+  <button data-cmd="history" type="button">History</button>
+  <button data-cmd="settings" type="button">Settings</button>
+  <button data-cmd="search" class="adv-only" type="button">Search</button>
+  <button data-cmd="read" class="adv-only" type="button">Read</button>
+  <button data-cmd="google" class="adv-only" type="button">Google</button>
+  <button data-cmd="lens" class="adv-only" type="button">Lens</button>
+  <button data-cmd="record" id="btn-record" class="adv-only" type="button">Record</button>
+  <button data-cmd="close" type="button">Close</button>
+</nav>
+
+<!-- Check-Source Modal (FR6: ≤ 2 interactions, audio or short card, deferrable) -->
+<div id="source-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="source-modal-title">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <h2 id="source-modal-title">Check Source</h2>
+      <button class="card-dismiss-x" type="button" data-close-modal="source-modal" aria-label="Close source card">×</button>
+    </div>
+    <div id="source-modal-body"></div>
+  </div>
+</div>
+
+<!-- History & Recall Digest Modal (FR7, G3) -->
+<div id="history-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="history-modal-title">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <h2 id="history-modal-title">History & Recall Digest</h2>
+      <button class="card-dismiss-x" type="button" data-close-modal="history-modal" aria-label="Close history">×</button>
+    </div>
+    <div class="field">
+      <label for="history-search" class="sr-only">Search history</label>
+      <input id="history-search" type="text" placeholder="Search saved or deferred items...">
+    </div>
+    <div class="tabs" role="tablist">
+      <button class="tab" type="button" role="tab" data-htab="all" aria-selected="true">All</button>
+      <button class="tab" type="button" role="tab" data-htab="accepted" aria-selected="false">Recall Digest</button>
+      <button class="tab" type="button" role="tab" data-htab="deferred" aria-selected="false">Deferred</button>
+    </div>
+    <div id="history-list"></div>
+    <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
+      <button id="clear-history" class="btn btn-sm" type="button">Clear History</button>
+      <button class="btn btn-sm btn-primary" type="button" data-close-modal="history-modal">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- Settings & Editable Profile Modal (FR4, FR8, FR11, UR7) -->
+<div id="settings-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <h2 id="settings-modal-title">Settings & Profile</h2>
+      <button class="card-dismiss-x" type="button" data-close-modal="settings-modal" aria-label="Close settings">×</button>
+    </div>
+    <div class="field">
+      <label for="set-task">Current task (optional)</label>
+      <input id="set-task" type="text" placeholder="e.g., Walking near campus entrance">
+      <small>Helps AiGet+ prioritize relevant objects. You can also say "task ...".</small>
+    </div>
+    <div class="field">
+      <label for="set-cap">Hourly alert limit (attention budget)</label>
+      <input id="set-cap" type="number" min="1" max="20" step="1" value="4">
+      <small>Default is 4 proactive items per hour (FR4).</small>
+    </div>
+    <div class="field">
+      <label for="set-profile">Optional profile / interests (editable)</label>
+      <textarea id="set-profile" rows="2" placeholder="e.g., I own a cat; alert me on plant toxicity and medicine labels"></textarea>
+      <small>Stored only in this browser. Used for "Why this?" explanations (FR8).</small>
+    </div>
+    <div class="field">
+      <label><input id="set-quiet" type="checkbox"> Quiet mode (suppress non-critical items during conversation)</label>
+      <label><input id="set-simple" type="checkbox"> Simple interface mode (larger buttons, less clutter)</label>
+    </div>
+    <div style="display:flex; justify-content:space-between; gap:8px; margin-top:12px;">
+      <button id="reset-budget" class="btn btn-sm" type="button">Reset hourly counter</button>
+      <button id="save-settings" class="btn btn-primary" type="button">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- Start Screen -->
+<div id="start">
+  <div class="start-card">
+    <span class="brand-pill">AiGet+ Prototype</span>
+    <h1>Verified Knowledge View</h1>
+    <p>Proactive everyday knowledge with source-confidence labels, safety checks, pause &amp; undo, and a recall digest. Works on laptop or mobile.</p>
+    <div class="start-actions">
+      <button id="go" class="btn btn-primary" type="button" style="width:100%; font-size:1.05rem;">Start Camera</button>
+      <button id="go-demo" class="btn" type="button" style="width:100%;">Open Demo View (No Camera)</button>
+    </div>
+    <div id="start-error" role="alert"></div>
+    <div class="hint-line">Keys: <strong>P</strong> pause · <strong>U</strong> undo · <strong>H</strong> history · <strong>S</strong> simple mode · <strong>Esc</strong> close</div>
+  </div>
+</div>
 
 <script>
 const SW = 640;
+const MAX_CARDS = 2; // FR4: max 2 proactive items at once
+const UNDO_MS = 10000; // FR5: 10-second undo
+const SAFETY_RISKS = new Set(["health", "pet", "medicine", "food_safety"]);
+const STORAGE_KEY = "aiget_plus_state_v1";
+
+// FR10: Local offline safety references + user-supplied scenario images
+const OFFLINE_REFS = {
+  "potted plant": {
+    id: "ref-plant-pet",
+    object: "potted plant",
+    demoImage: "/static/demo/potted_plant.jpg",
+    demoBox: { x1: 0.19, y1: 0.71, x2: 0.42, y2: 0.90 },
+    title: "Target flower found: Hydrangea (pet-safety check)",
+    summary: "Blue/white Hydrangea macrophylla matched near the bench. Note: hydrangeas can be mildly toxic to pets if eaten.",
+    action: "Target: Hydrangea",
+    type: "factual",
+    risk: "pet",
+    confidence: "Unverified",
+    is_safety: true,
+    held_by_gate: true,
+    safety_cue: "Check before acting",
+    source_title: "ASPCA Animal Poison Control — Hydrangea (Toxic & Non-Toxic Plants)",
+    source_url: "",
+    verify_source_url: "https://www.aspca.org/pet-care/animal-poison-control/toxic-and-non-toxic-plants/hydrangea",
+    source_date: "2025",
+    trigger: "Task: Locate specific flower breed · Visible object: potted plant",
+    context: "Marked matching blue/white Hydrangea cluster beside the garden bench",
+    limits: "YOLOv8s detects a generic 'potted plant'; exact cultivar should be checked against a botanical guide.",
+  },
+  "bottle": {
+    id: "ref-bottle-label",
+    object: "bottle",
+    demoImage: "/static/demo/bottle.jpg",
+    demoBox: { x1: 0.34, y1: 0.31, x2: 0.45, y2: 0.81 },
+    title: "It's your water time — drink it!",
+    summary: "Hydration reminder (every 1–2 hours): your water bottle is right on the desk. Take a few sips now.",
+    action: "Water time: drink it",
+    type: "procedural",
+    risk: "health",
+    confidence: "Sourced",
+    is_safety: true,
+    held_by_gate: false,
+    safety_cue: "Reminder active · Drink safe, clean water",
+    source_title: "CDC — Water and Healthier Drinks",
+    source_url: "https://www.cdc.gov/healthy-weight-growth/water-healthy-drinks/index.html",
+    source_date: "2025",
+    trigger: "Task: Remind me to drink water every 1–2 hours · Visible object: bottle",
+    context: "Scheduled hydration reminder linked to visible water bottle",
+    limits: "Camera sees a clear bottle shape only; it cannot verify liquid contents or cleanliness.",
+  },
+  "cup": {
+    id: "ref-cup-temp",
+    object: "cup",
+    demoImage: "/static/demo/cup.jpg",
+    demoBox: { x1: 0.34, y1: 0.34, x2: 0.66, y2: 0.86 },
+    title: "Drink identified: Latte / Cappuccino",
+    summary: "Likely hot espresso-based coffee with steamed milk foam (latte or cappuccino). Check temperature before sipping.",
+    action: "Latte / coffee",
+    type: "factual",
+    risk: "food_safety",
+    confidence: "Check source",
+    is_safety: true,
+    held_by_gate: false,
+    safety_cue: "Visual estimate — check before acting",
+    source_title: "National Coffee Association — Espresso & Milk Drinks Guide",
+    source_url: "https://www.ncausa.org/About-Coffee/How-to-Brew-Coffee",
+    source_date: "2024",
+    trigger: "Task: Identify what type of drink is in the cup · Visible object: cup",
+    context: "Frothy golden-brown surface in ceramic mug on desk",
+    limits: "Visual appearance only — cannot confirm milk type, dairy allergens, sugar, caffeine, or temperature.",
+  },
+  "laptop": {
+    id: "ref-laptop-ergo",
+    object: "laptop",
+    demoImage: "/static/demo/laptop.jpg",
+    demoBox: { x1: 0.04, y1: 0.09, x2: 0.50, y2: 0.66 },
+    title: "Run your C# code (Nop.Tests)",
+    summary: "C# code is open in the IDE. Click the green Run (▶) button in the top toolbar or press F5 to build and execute.",
+    action: "Click ▶ Run / F5",
+    type: "procedural",
+    risk: "general",
+    confidence: "Sourced",
+    is_safety: false,
+    held_by_gate: false,
+    safety_cue: "",
+    source_title: "Microsoft Learn — Build and Run C# Code in IDE",
+    source_url: "https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-run",
+    source_date: "2025",
+    trigger: "Task: Run my code & read screen · Visible object: laptop",
+    context: "Detected IDE window with C# checksum code and Nop.Tests solution open",
+    limits: "Screen reading is based on visible editor layout; confirm active startup project and any compiler warnings.",
+  },
+  "book": {
+    id: "ref-book-note",
+    object: "book",
+    title: "Quick note on visible reading material",
+    summary: "Ask 'Hi Glasses' with a question to summarize a topic or search references.",
+    action: "Ask or search",
+    type: "conceptual",
+    risk: "general",
+    confidence: "Unverified",
+    is_safety: false,
+    held_by_gate: false,
+    safety_cue: "",
+    source_title: "",
+    source_url: "",
+    source_date: "",
+    trigger: "Visible object: book",
+    context: "General discovery prompt without an attached external source",
+    limits: "YOLOv8s detects a book shape only; it does not read the title or text.",
+  },
+};
+
 const $ = id => document.getElementById(id);
 const video = $("video"), cv = $("cv"), ctx = cv.getContext("2d");
-const S = { task: "", boxes: [], query: "", results: [], showResults: false, searchFor: "", busy: false };
+
+const S = {
+  task: "",
+  boxes: [],
+  items: [], // currently visible proactive cards (max 2)
+  dismissedIds: new Set(),
+  query: "",
+  results: [],
+  showResults: false,
+  searchFor: "",
+  busy: false,
+  demoMode: false,
+  paused: false,
+  quietMode: false,
+  simpleMode: false,
+  hourlyCap: 4,
+  deliveryLog: [], // timestamps (ms) in last 60 min
+  profile: "",
+  history: [], // {id, title, summary, confidence, risk, type, source_title, source_url, status: 'accepted'|'deferred', savedAt}
+  openWhyIds: new Set(),
+  historyTab: "all",
+  activeSourceItem: null,
+};
+
 let layout = { dx: 0, dy: 0, scale: 1 };
 let recorder = null, chunks = [], rec = null, listening = false;
+let undoState = null, undoTimer = null, undoRaf = null;
 const NUM = { one: 1, two: 2, to: 2, too: 2, three: 3, four: 4, for: 4, five: 5 };
+
+function loadPrefs() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const d = JSON.parse(raw);
+    S.task = d.task || "";
+    S.hourlyCap = Math.max(1, Math.min(20, Number(d.hourlyCap) || 4));
+    S.quietMode = Boolean(d.quietMode);
+    S.simpleMode = Boolean(d.simpleMode);
+    S.profile = d.profile || "";
+    S.history = Array.isArray(d.history) ? d.history.slice(0, 100) : [];
+    const cutoff = Date.now() - 3600000;
+    S.deliveryLog = Array.isArray(d.deliveryLog) ? d.deliveryLog.filter(t => t > cutoff) : [];
+  } catch (_) {}
+}
+
+function savePrefs() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      task: S.task,
+      hourlyCap: S.hourlyCap,
+      quietMode: S.quietMode,
+      simpleMode: S.simpleMode,
+      profile: S.profile,
+      history: S.history.slice(0, 100),
+      deliveryLog: S.deliveryLog,
+    }));
+  } catch (_) {}
+}
 
 function setStatus(t) { $("status").textContent = t; }
 function resize() { cv.width = innerWidth; cv.height = innerHeight; }
 
-// ---------- Start ----------
-$("go").onclick = start;
+function syncUIModes() {
+  document.body.classList.toggle("simple-mode", S.simpleMode);
+  $("simple-toggle").setAttribute("aria-pressed", String(S.simpleMode));
+  $("quiet-toggle").setAttribute("aria-pressed", String(S.quietMode));
+  $("btn-pause").setAttribute("aria-pressed", String(S.paused));
+  $("btn-pause").classList.toggle("active", S.paused);
+  $("btn-pause").textContent = S.paused ? "Resume" : "Pause";
+  $("paused-pill").classList.toggle("visible", S.paused);
+  if ($("quick-task") && document.activeElement !== $("quick-task")) {
+    $("quick-task").value = S.task || "";
+  }
+  updateBudgetChip();
+}
 
-async function start() {
+function pruneBudget() {
+  const cutoff = Date.now() - 3600000;
+  S.deliveryLog = S.deliveryLog.filter(t => t > cutoff);
+}
+
+function updateBudgetChip() {
+  pruneBudget();
+  const used = S.deliveryLog.length;
+  const chip = $("budget-chip");
+  chip.textContent = `Budget: ${used} / ${S.hourlyCap}`;
+  chip.classList.toggle("budget-full", used >= S.hourlyCap);
+}
+
+function normalizeItem(it) {
+  const risk = String(it.risk || "general").toLowerCase();
+  const isSafety = SAFETY_RISKS.has(risk);
+  const hasUrl = typeof it.source_url === "string" && it.source_url.startsWith("http");
+  let confidence = it.confidence || (hasUrl ? "Check source" : "Unverified");
+  let held = Boolean(it.held_by_gate);
+  if (isSafety && !hasUrl) {
+    held = true;
+    confidence = "Unverified";
+  }
+  return {
+    ...it,
+    id: it.id || `item-${it.object || "obj"}-${Date.now()}`,
+    risk,
+    type: it.type || "factual",
+    is_safety: isSafety,
+    has_source: hasUrl,
+    held_by_gate: held,
+    confidence,
+    safety_cue: isSafety ? (it.safety_cue || "Check before acting") : "",
+  };
+}
+
+function badgeMeta(item) {
+  if (item.confidence === "Sourced") return { cls: "badge-sourced", cardCls: "conf-sourced", icon: "✓", label: "Sourced" };
+  if (item.confidence === "Check source") return { cls: "badge-check", cardCls: "conf-check", icon: "?", label: "Check source" };
+  return { cls: "badge-unverified", cardCls: "conf-unverified", icon: "⚠", label: "Unverified" };
+}
+
+function applyActiveTask(newTask) {
+  const clean = (newTask || "").trim();
+  S.task = clean;
+  S.dismissedIds.clear();
+  S.items = []; // immediately swap out old cards so the new task guides the user
+  savePrefs();
+  syncUIModes();
+  renderCards();
+  if (clean) {
+    setStatus(`Active task: "${clean}"`);
+    if (S.demoMode && S.demoActiveObj) {
+      applyTaskToDemoObject(S.demoActiveObj);
+    }
+  } else {
+    setStatus("Task cleared.");
+    if (S.demoMode && S.demoActiveObj) triggerDemoObject(S.demoActiveObj);
+  }
+}
+
+function applyTaskToDemoObject(obj) {
+  const t = (S.task || "").toLowerCase();
+  const base = OFFLINE_REFS[obj];
+  if (!base || !t) return triggerDemoObject(obj);
+  let custom = { ...base };
+  if (/assignment|homework|essay|report|project|write/.test(t) && (obj === "laptop" || obj === "book")) {
+    custom = {
+      ...base,
+      id: `demo-task-assign-${obj}`,
+      task_key: t,
+      title: obj === "laptop" ? "Open your laptop to do the assignment" : "Open your book as reference",
+      summary: obj === "laptop"
+        ? "Open your laptop, launch Word/Docs or your IDE, review the prompt, and write an outline."
+        : "Check the relevant chapter in this book for citations and key points.",
+      action: obj === "laptop" ? "Open it to work" : "Use as reference",
+      type: "procedural",
+      risk: "general",
+      confidence: "Sourced",
+      is_safety: false,
+      held_by_gate: false,
+      safety_cue: "",
+      trigger: `Task: '${S.task}' · Visible object: ${obj}`,
+      context: "Task-matched guidance in Demo View",
+    };
+  } else if (/water|hydrate|remind/.test(t) && obj === "bottle") {
+    custom = { ...base, id: `demo-task-water-${obj}`, task_key: t };
+  } else if (/drink|coffee|tea|latte|identify/.test(t) && obj === "cup") {
+    custom = { ...base, id: `demo-task-drink-${obj}`, task_key: t };
+  } else if (/code|run|program|debug/.test(t) && obj === "laptop") {
+    custom = { ...base, id: `demo-task-code-${obj}`, task_key: t };
+  } else if (/flower|plant|breed|species|hydrangea/.test(t) && obj === "potted plant") {
+    custom = { ...base, id: `demo-task-flower-${obj}`, task_key: t };
+  } else {
+    custom = {
+      ...base,
+      id: `demo-task-gen-${obj}-${t.slice(0, 12)}`,
+      task_key: t,
+      title: `${S.task} (${obj})`,
+      summary: `Visible ${obj} may help with "${S.task}". Tap Check source or ask 'Hi Glasses' for steps.`,
+      action: `Use ${obj}`,
+      trigger: `Task: '${S.task}' · Visible object: ${obj}`,
+    };
+  }
+  S.boxes = base.demoBox
+    ? [{ ...base.demoBox, normalized: true, name: obj, action: custom.action }]
+    : [{ x1: 180, y1: 150, x2: 420, y2: 390, name: obj, action: custom.action }];
+  S.items = [normalizeItem(custom)];
+  renderCards();
+}
+
+function ingestProactiveItems(incoming) {
+  if (S.paused) return;
+  pruneBudget();
+  const activeKey = (S.task || "").toLowerCase().trim();
+  const list = incoming || [];
+  let changed = false;
+
+  // If the server returned items for the user's NEW active task, drop stale cards from previous tasks
+  if (activeKey && list.some(x => (x.task_key || "").toLowerCase().trim() === activeKey)) {
+    const kept = S.items.filter(x => (x.task_key || "").toLowerCase().trim() === activeKey);
+    if (kept.length !== S.items.length) {
+      S.items = kept;
+      changed = true;
+    }
+  }
+
+  for (const raw of list) {
+    const item = normalizeItem(raw);
+    if (S.dismissedIds.has(item.id)) continue;
+    if (S.quietMode && !item.is_safety) continue; // FR11: suppress non-critical items in quiet mode
+    const existing = S.items.find(x => x.id === item.id);
+    if (existing) {
+      // Update summary/title if the task changed on the same object
+      if (existing.summary !== item.summary || existing.title !== item.title) {
+        Object.assign(existing, item);
+        changed = true;
+      }
+      continue;
+    }
+    if (S.items.length >= MAX_CARDS) continue; // FR4: max 2 cards at once
+    if (S.deliveryLog.length >= S.hourlyCap && !item.is_safety && !item.task_key) continue; // Allow explicit user-requested task cards
+    S.items.push(item);
+    S.deliveryLog.push(Date.now());
+    changed = true;
+  }
+  if (changed) {
+    savePrefs();
+    updateBudgetChip();
+    renderCards();
+  }
+}
+
+function renderCards() {
+  const wrap = $("cards");
+  wrap.innerHTML = "";
+  if (S.paused) return;
+
+  for (const item of S.items.slice(0, MAX_CARDS)) {
+    const bm = badgeMeta(item);
+    const card = document.createElement("article");
+    card.className = `k-card ${bm.cardCls}`;
+    card.setAttribute("aria-label", `${bm.label}: ${item.title}`);
+
+    const head = document.createElement("div");
+    head.className = "card-head";
+
+    const left = document.createElement("div");
+    left.style.display = "flex";
+    left.style.alignItems = "center";
+    left.style.gap = "8px";
+    left.style.flexWrap = "wrap";
+
+    const badge = document.createElement("span");
+    badge.className = `badge ${bm.cls}`;
+    badge.textContent = `${bm.icon} ${bm.label}`;
+    left.appendChild(badge);
+
+    const meta = document.createElement("span");
+    meta.className = "card-meta";
+    meta.textContent = `${item.type} · ${item.risk.replace("_", " ")}`;
+    left.appendChild(meta);
+
+    const closeX = document.createElement("button");
+    closeX.type = "button";
+    closeX.className = "card-dismiss-x";
+    closeX.textContent = "×";
+    closeX.setAttribute("aria-label", `Dismiss ${item.title}`);
+    closeX.onclick = () => dismissItem(item.id);
+
+    head.appendChild(left);
+    head.appendChild(closeX);
+    card.appendChild(head);
+
+    const title = document.createElement("h3");
+    title.className = "card-title";
+    title.textContent = item.title;
+    card.appendChild(title);
+
+    // FR3: Safety Gate banner (holds unverified safety claim text behind clear precaution)
+    if (item.held_by_gate) {
+      const gate = document.createElement("div");
+      gate.className = "safety-banner";
+      gate.textContent = "Safety gate: Held because no source link is attached. Check source before acting.";
+      card.appendChild(gate);
+    } else {
+      if (item.is_safety && item.safety_cue) {
+        const cue = document.createElement("div");
+        cue.className = "safety-banner";
+        cue.textContent = `⚠ ${item.safety_cue}`;
+        card.appendChild(cue);
+      }
+      const sum = document.createElement("p");
+      sum.className = "card-summary";
+      sum.textContent = item.summary;
+      card.appendChild(sum);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "card-actions";
+
+    const srcBtn = document.createElement("button");
+    srcBtn.type = "button";
+    srcBtn.className = item.is_safety ? "btn btn-sm btn-warn" : "btn btn-sm btn-primary";
+    srcBtn.textContent = "Check source";
+    srcBtn.onclick = () => openSourceCheck(item);
+    actions.appendChild(srcBtn);
+
+    const whyBtn = document.createElement("button");
+    whyBtn.type = "button";
+    whyBtn.className = "btn btn-sm";
+    whyBtn.textContent = S.openWhyIds.has(item.id) ? "Hide why" : "Why this?";
+    whyBtn.onclick = () => {
+      if (S.openWhyIds.has(item.id)) S.openWhyIds.delete(item.id);
+      else S.openWhyIds.add(item.id);
+      renderCards();
+    };
+    actions.appendChild(whyBtn);
+
+    const readBtn = document.createElement("button");
+    readBtn.type = "button";
+    readBtn.className = "btn btn-sm adv-only";
+    readBtn.textContent = "Read";
+    readBtn.onclick = () => say(`${bm.label}. ${item.title}. ${item.held_by_gate ? "Check source before acting." : item.summary}`);
+    actions.appendChild(readBtn);
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-sm";
+    saveBtn.textContent = "Save";
+    saveBtn.onclick = () => saveToHistory(item, "accepted");
+    actions.appendChild(saveBtn);
+
+    card.appendChild(actions);
+
+    // FR8: "Why this?" explanation panel
+    if (S.openWhyIds.has(item.id)) {
+      const why = document.createElement("div");
+      why.className = "sub-panel";
+      why.innerHTML =
+        `<strong>Trigger:</strong> ${escapeHtml(item.trigger || ("Visible object: " + item.object))}<br>` +
+        `<strong>Context:</strong> ${escapeHtml(item.context || (S.task || "Everyday walking / discovery"))}<br>` +
+        `<strong>Limits:</strong> ${escapeHtml(item.limits || "YOLOv8s detects common objects only; verify critical details.")}`;
+      if (S.profile) {
+        why.innerHTML += `<br><strong>Your profile:</strong> ${escapeHtml(S.profile)}`;
+      }
+      card.appendChild(why);
+    }
+
+    wrap.appendChild(card);
+  }
+}
+
+function escapeHtml(s) {
+  return String(s || "").replace(/[&<>"']/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[c]));
+}
+
+// ---------- Undo (FR5: 10-second reversible action) ----------
+function showUndo(label, restoreFn) {
+  clearTimeout(undoTimer);
+  cancelAnimationFrame(undoRaf);
+  undoState = { restoreFn, expiresAt: Date.now() + UNDO_MS };
+  $("undo-text").textContent = label;
+  $("undo-toast").classList.add("visible");
+
+  const tick = () => {
+    if (!undoState) return;
+    const left = Math.max(0, undoState.expiresAt - Date.now());
+    $("undo-bar").style.width = `${(left / UNDO_MS) * 100}%`;
+    if (left > 0) undoRaf = requestAnimationFrame(tick);
+  };
+  tick();
+  undoTimer = setTimeout(hideUndo, UNDO_MS);
+}
+
+function hideUndo() {
+  clearTimeout(undoTimer);
+  cancelAnimationFrame(undoRaf);
+  undoState = null;
+  $("undo-toast").classList.remove("visible");
+}
+
+function triggerUndo() {
+  if (!undoState) return;
+  const fn = undoState.restoreFn;
+  hideUndo();
+  fn();
+  setStatus("Action undone.");
+}
+
+$("undo-btn").onclick = triggerUndo;
+
+function dismissItem(id) {
+  const idx = S.items.findIndex(x => x.id === id);
+  if (idx === -1) return;
+  const [removed] = S.items.splice(idx, 1);
+  S.dismissedIds.add(id);
+  renderCards();
+  setStatus(`Dismissed: ${removed.title}`);
+  showUndo(`Dismissed "${removed.title}"`, () => {
+    S.dismissedIds.delete(id);
+    if (S.items.length < MAX_CARDS) S.items.unshift(removed);
+    else S.items.splice(0, 0, removed);
+    renderCards();
+  });
+}
+
+function togglePause(forceState) {
+  const next = typeof forceState === "boolean" ? forceState : !S.paused;
+  if (next === S.paused) return;
+  S.paused = next;
+  syncUIModes();
+  renderCards();
+  if (S.paused) {
+    setStatus("Paused. Proactive alerts are muted.");
+    showUndo("Assistant paused", () => { S.paused = false; syncUIModes(); renderCards(); });
+  } else {
+    setStatus("Resumed.");
+  }
+}
+
+function toggleQuiet() {
+  S.quietMode = !S.quietMode;
+  savePrefs();
+  syncUIModes();
+  if (S.quietMode) {
+    setStatus("Quiet mode ON: non-critical items suppressed.");
+    showUndo("Quiet mode enabled", () => { S.quietMode = false; savePrefs(); syncUIModes(); });
+  } else {
+    setStatus("Quiet mode OFF.");
+  }
+}
+
+function toggleSimple() {
+  S.simpleMode = !S.simpleMode;
+  savePrefs();
+  syncUIModes();
+  setStatus(S.simpleMode ? "Simple mode ON: larger controls." : "Simple mode OFF.");
+}
+
+// ---------- FR6: Check-Source Card (≤ 2 interactions, audio + deferrable) ----------
+async function openSourceCheck(item) {
+  S.activeSourceItem = item;
+  const body = $("source-modal-body");
+  $("source-modal-title").textContent = "Source Check";
+  $("source-modal").classList.add("open");
+
+  const bm = badgeMeta(item);
+  body.innerHTML = `<p style="margin-top:0"><strong>${escapeHtml(item.title)}</strong></p>` +
+    `<p><span class="badge ${bm.cls}">${bm.icon} ${bm.label}</span></p>` +
+    `<p style="color:var(--muted)">Checking cached and live references...</p>`;
+
+  let sources = [];
+  let mode = "offline-cache";
+
+  const attachUrl = item.source_url || item.verify_source_url || "";
+  if (attachUrl) {
+    sources.push({
+      title: item.source_title || "Attached reference",
+      url: attachUrl,
+      body: item.summary,
+      date: item.source_date || "",
+      origin: "offline-cache",
+    });
+  }
+
+  if (!S.demoMode) {
+    try {
+      const r = await fetch("/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ object: item.object, query: item.title }),
+      });
+      if (r.ok) {
+        const d = await r.json();
+        if (Array.isArray(d.sources) && d.sources.length) {
+          sources = d.sources;
+          mode = d.mode || "live-web";
+        }
+      }
+    } catch (_) {
+      // Offline fallback already handled below
+    }
+  }
+
+  let html = `<p style="margin-top:0"><strong>${escapeHtml(item.title)}</strong></p>`;
+  html += `<p class="card-summary">${escapeHtml(item.summary)}</p>`;
+  html += `<p style="font-size:0.8rem; color:var(--muted)">Source check mode: ${escapeHtml(mode)}</p>`;
+
+  if (sources.length) {
+    // Attach first verified source so safety gate unlocks for this item
+    item.source_title = sources[0].title;
+    item.source_url = sources[0].url;
+    item.has_source = Boolean(sources[0].url && sources[0].url.startsWith("http"));
+    if (item.has_source) {
+      item.held_by_gate = false;
+      item.confidence = "Sourced";
+      renderCards();
+    }
+    html += sources.map(s =>
+      `<div class="sub-panel" style="margin-bottom:8px">` +
+      `<strong>${escapeHtml(s.title)}</strong>${s.date ? ` <span style="color:var(--muted)">(${escapeHtml(s.date)})</span>` : ""}<br>` +
+      `<span>${escapeHtml(s.body || "")}</span><br>` +
+      (s.url ? `<a href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.url)}</a>` : "") +
+      `</div>`
+    ).join("");
+  } else {
+    html += `<div class="safety-banner">No verified source link found offline. Keep verifying before acting on safety claims.</div>`;
+  }
+
+  html += `<div class="card-actions" style="margin-top:14px">
+    <button type="button" class="btn btn-primary" id="src-accept">Accept &amp; Save</button>
+    <button type="button" class="btn btn-warn" id="src-defer">Defer for later</button>
+    <button type="button" class="btn" id="src-read">Read aloud</button>
+  </div>`;
+
+  body.innerHTML = html;
+
+  $("src-accept").onclick = () => {
+    saveToHistory(item, "accepted");
+    closeModal("source-modal");
+  };
+  $("src-defer").onclick = () => {
+    saveToHistory(item, "deferred");
+    closeModal("source-modal");
+  };
+  $("src-read").onclick = () => {
+    const speakText = sources.length
+      ? `${item.title}. Source: ${sources[0].title}. ${item.summary}`
+      : `${item.title}. No verified source link found. Please check before acting.`;
+    say(speakText);
+  };
+}
+
+// ---------- FR7: History & Recall Digest ----------
+function saveToHistory(item, status) {
+  const existingIdx = S.history.findIndex(h => h.id === item.id);
+  const entry = {
+    id: item.id,
+    title: item.title,
+    summary: item.summary,
+    confidence: item.confidence,
+    risk: item.risk,
+    type: item.type,
+    source_title: item.source_title || "",
+    source_url: item.source_url || "",
+    status,
+    savedAt: new Date().toLocaleString(),
+  };
+  if (existingIdx >= 0) S.history.splice(existingIdx, 1);
+  S.history.unshift(entry);
+  savePrefs();
+  setStatus(status === "deferred" ? "Saved to Deferred list for later." : "Saved to Recall Digest.");
+}
+
+function renderHistory() {
+  const list = $("history-list");
+  const q = $("history-search").value.trim().toLowerCase();
+  const filtered = S.history.filter(h => {
+    if (S.historyTab !== "all" && h.status !== S.historyTab) return false;
+    if (!q) return true;
+    return `${h.title} ${h.summary} ${h.risk} ${h.confidence}`.toLowerCase().includes(q);
+  });
+  if (!filtered.length) {
+    list.innerHTML = `<div class="history-empty">No ${S.historyTab === "all" ? "" : S.historyTab + " "}items saved yet.</div>`;
+    return;
+  }
+  list.innerHTML = filtered.map(h => {
+    const bm = badgeMeta(h);
+    return `<div class="history-item">
+      <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:4px">
+        <span class="badge ${bm.cls}">${bm.icon} ${bm.label}</span>
+        <span style="font-size:0.78rem; color:var(--muted)">${escapeHtml(h.status.toUpperCase())} · ${escapeHtml(h.savedAt)}</span>
+      </div>
+      <strong>${escapeHtml(h.title)}</strong>
+      <p style="margin:4px 0; font-size:0.88rem; color:#dce4ec">${escapeHtml(h.summary)}</p>
+      ${h.source_url ? `<a href="${escapeHtml(h.source_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent); font-size:0.82rem">${escapeHtml(h.source_title || h.source_url)}</a>` : ""}
+    </div>`;
+  }).join("");
+}
+
+function openModal(id) { $(id).classList.add("open"); }
+function closeModal(id) { $(id).classList.remove("open"); }
+
+document.querySelectorAll("[data-close-modal]").forEach(btn => {
+  btn.onclick = () => closeModal(btn.dataset.closeModal);
+});
+document.querySelectorAll(".modal-backdrop").forEach(m => {
+  m.addEventListener("click", e => { if (e.target === m) m.classList.remove("open"); });
+});
+
+document.querySelectorAll("[data-htab]").forEach(tab => {
+  tab.onclick = () => {
+    S.historyTab = tab.dataset.htab;
+    document.querySelectorAll("[data-htab]").forEach(t => t.setAttribute("aria-selected", String(t === tab)));
+    renderHistory();
+  };
+});
+$("history-search").oninput = renderHistory;
+$("clear-history").onclick = () => { S.history = []; savePrefs(); renderHistory(); setStatus("History cleared."); };
+
+// ---------- Settings ----------
+function openSettings() {
+  $("set-task").value = S.task;
+  $("set-cap").value = S.hourlyCap;
+  $("set-profile").value = S.profile;
+  $("set-quiet").checked = S.quietMode;
+  $("set-simple").checked = S.simpleMode;
+  openModal("settings-modal");
+}
+
+$("save-settings").onclick = () => {
+  const newTask = $("set-task").value.trim();
+  S.hourlyCap = Math.max(1, Math.min(20, Number($("set-cap").value) || 4));
+  S.profile = $("set-profile").value.trim();
+  S.quietMode = $("set-quiet").checked;
+  S.simpleMode = $("set-simple").checked;
+  applyActiveTask(newTask);
+  closeModal("settings-modal");
+  setStatus("Settings saved.");
+};
+
+$("reset-budget").onclick = () => {
+  S.deliveryLog = [];
+  savePrefs();
+  updateBudgetChip();
+  setStatus("Hourly alert counter reset.");
+};
+
+// ---------- Start Camera vs Demo View ----------
+$("go").onclick = startCamera;
+$("go-demo").onclick = startDemo;
+
+async function startCamera() {
+  $("start-error").textContent = "";
   if (!window.isSecureContext) {
-    setStatus("Camera blocked: this page is not HTTPS. Use the ngrok https:// address.");
+    $("start-error").textContent = "Camera blocked: open via localhost or HTTPS (e.g., ngrok), or use Demo View.";
     return;
   }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    setStatus("This browser cannot access the camera. Open the page in Chrome.");
+    $("start-error").textContent = "This browser cannot access the camera. Use Chrome or open Demo View.";
     return;
   }
   setStatus("Requesting camera permission...");
@@ -62,55 +1435,139 @@ async function start() {
     video.srcObject = stream;
     await video.play();
   } catch (e) {
-    setStatus("Camera error: " + e.name + " - " + e.message);
+    $("start-error").textContent = `Camera unavailable (${e.name}). You can use Demo View instead.`;
     return;
   }
+  S.demoMode = false;
   $("start").style.display = "none";
   keepAwake();
   resize();
   addEventListener("resize", resize);
-  setInterval(detect, 700);
+  setInterval(detect, 800);
   startVoice();
   requestAnimationFrame(loop);
+  setStatus('Live camera active. Say "Hi Glasses" or use buttons.');
 }
 
-// ---------- Drawing (camera + overlays on one canvas, so Record and Lens capture it) ----------
+function startDemo() {
+  S.demoMode = true;
+  $("start").style.display = "none";
+  $("demo-strip").classList.add("visible");
+  resize();
+  addEventListener("resize", resize);
+  requestAnimationFrame(loop);
+  // Show Scenario 1 (potted plant) immediately so evaluators see AiGet+ in action
+  triggerDemoObject("potted plant");
+  setStatus("Demo view active (offline-ready). Select an object on the left.");
+}
+
+const DEMO_IMGS = {};
+function getDemoImg(src) {
+  if (!src) return null;
+  if (!DEMO_IMGS[src]) {
+    const img = new Image();
+    img.src = src;
+    DEMO_IMGS[src] = img;
+  }
+  return DEMO_IMGS[src];
+}
+
+function triggerDemoObject(name) {
+  const ref = OFFLINE_REFS[name];
+  if (!ref) return;
+  S.demoActiveObj = name;
+  if (ref.demoImage) getDemoImg(ref.demoImage);
+  if (ref.demoBox) {
+    S.boxes = [{ ...ref.demoBox, normalized: true, name, action: ref.action }];
+  } else {
+    S.boxes = [{ x1: 180, y1: 150, x2: 420, y2: 390, name, action: ref.action }];
+  }
+  S.dismissedIds.delete(ref.id);
+  S.items = [normalizeItem({ ...ref, context: S.task ? `Task: ${S.task} · ${ref.context}` : ref.context })];
+  S.deliveryLog.push(Date.now());
+  savePrefs();
+  updateBudgetChip();
+  renderCards();
+  setStatus(`Detected: ${name} (${ref.confidence})`);
+}
+
+document.querySelectorAll("[data-demo]").forEach(btn => {
+  btn.onclick = () => triggerDemoObject(btn.dataset.demo);
+});
+
+// ---------- Canvas Drawing ----------
 function loop() { draw(); requestAnimationFrame(loop); }
 
 function drawTag(text, x, y, bg, fg) {
-  ctx.font = "bold 18px system-ui";
-  const t = text.length > 34 ? text.slice(0, 33) + "…" : text;
-  const w = ctx.measureText(t).width + 16, h = 30;
-  const top = Math.max(y - h - 4, 0);
+  ctx.font = "bold 16px system-ui";
+  const t = text.length > 32 ? text.slice(0, 31) + "…" : text;
+  const w = ctx.measureText(t).width + 14, h = 28;
+  const top = Math.max(y - h - 4, 62);
   ctx.fillStyle = bg;
   ctx.fillRect(x, top, w, h);
   ctx.fillStyle = fg;
-  ctx.fillText(t, x + 8, top + 21);
+  ctx.fillText(t, x + 7, top + 19);
   return top;
 }
 
 function draw() {
   const W = cv.width, H = cv.height;
-  ctx.fillStyle = "#000";
+  ctx.fillStyle = "#070b0f";
   ctx.fillRect(0, 0, W, H);
-  if (!video.videoWidth) return;
 
-  const va = video.videoWidth / video.videoHeight, ca = W / H;
-  let dw = W, dh = H, dx = 0, dy = 0;
-  if (va > ca) { dh = W / va; dy = (H - dh) / 2; } else { dw = H * va; dx = (W - dw) / 2; }
-  ctx.drawImage(video, dx, dy, dw, dh);
-  const scale = dw / SW;
-  layout = { dx, dy, scale };
+  let imgRect = null;
+  if (video.videoWidth && !S.demoMode) {
+    const va = video.videoWidth / video.videoHeight, ca = W / H;
+    let dw = W, dh = H, dx = 0, dy = 0;
+    if (va > ca) { dh = W / va; dy = (H - dh) / 2; } else { dw = H * va; dx = (W - dw) / 2; }
+    ctx.drawImage(video, dx, dy, dw, dh);
+    layout = { dx, dy, scale: dw / SW };
+    imgRect = { dx, dy, dw, dh };
+  } else if (S.demoMode) {
+    const ref = OFFLINE_REFS[S.demoActiveObj];
+    const img = ref && ref.demoImage ? getDemoImg(ref.demoImage) : null;
+    if (img && img.complete && img.naturalWidth) {
+      const ia = img.naturalWidth / img.naturalHeight, ca = W / H;
+      let dw = W, dh = H, dx = 0, dy = 0;
+      if (ia > ca) { dh = W / ia; dy = (H - dh) / 2; } else { dw = H * ia; dx = (W - dw) / 2; }
+      ctx.drawImage(img, dx, dy, dw, dh);
+      imgRect = { dx, dy, dw, dh };
+      layout = { dx, dy, scale: dw / SW };
+    } else {
+      const grad = ctx.createRadialGradient(W * 0.45, H * 0.48, 30, W * 0.45, H * 0.48, Math.max(W, H) * 0.7);
+      grad.addColorStop(0, "#152330");
+      grad.addColorStop(1, "#070b0f");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = "rgba(126, 200, 255, 0.16)";
+      ctx.lineWidth = 1;
+      const cx = W * 0.46, cy = H * 0.5;
+      ctx.strokeRect(cx - 120, cy - 90, 240, 180);
+      if (W < H) {
+        layout = { dx: 10, dy: 230, scale: Math.min(W, H) / 680 };
+      } else {
+        layout = { dx: W * 0.16, dy: H * 0.14, scale: Math.min(W, H) / 620 };
+      }
+    }
+  }
 
+  const { dx, dy, scale } = layout;
   for (const b of S.boxes) {
-    const x1 = dx + b.x1 * scale, y1 = dy + b.y1 * scale;
-    const x2 = dx + b.x2 * scale, y2 = dy + b.y2 * scale;
-    const useful = !!b.action;
-
+    let x1, y1, x2, y2;
+    if (b.normalized) {
+      if (!imgRect) continue;
+      x1 = imgRect.dx + b.x1 * imgRect.dw;
+      y1 = imgRect.dy + b.y1 * imgRect.dh;
+      x2 = imgRect.dx + b.x2 * imgRect.dw;
+      y2 = imgRect.dy + b.y2 * imgRect.dh;
+    } else {
+      x1 = dx + b.x1 * scale; y1 = dy + b.y1 * scale;
+      x2 = dx + b.x2 * scale; y2 = dy + b.y2 * scale;
+    }
+    const useful = Boolean(b.action);
     ctx.strokeStyle = useful ? "#5ae682" : "#ffdc78";
     ctx.lineWidth = useful ? 4 : 2;
     ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
-
     const top = drawTag(b.name, x1, y1, "#ffdc78", "#111");
     if (useful) drawTag(b.action, x1, top, "#5ae682", "#111");
   }
@@ -119,43 +1576,43 @@ function draw() {
 
   if (recorder && recorder.state === "recording") {
     ctx.fillStyle = "#f33";
-    ctx.beginPath(); ctx.arc(W - 30, 30, 9, 0, Math.PI * 2); ctx.fill();
-    ctx.font = "bold 16px system-ui"; ctx.fillText("REC", W - 70, 36);
+    ctx.beginPath(); ctx.arc(W - 26, 78, 8, 0, Math.PI * 2); ctx.fill();
+    ctx.font = "bold 14px system-ui"; ctx.fillText("REC", W - 64, 83);
   }
 }
 
 function drawResults(W, H) {
   const portrait = W < H;
-  const reserve = 110;
-  let x0, y0, w, h;
-  if (portrait) { x0 = 10; y0 = H * 0.38; w = W - 20; h = H - reserve - y0; }
-  else          { x0 = W * 0.6; y0 = 60; w = W * 0.4 - 10; h = H - reserve - y0; }
+  const x0 = portrait ? 10 : 12;
+  const y0 = portrait ? 110 : 72;
+  const w = portrait ? W - 20 : Math.min(400, W * 0.44);
+  const h = portrait ? Math.min(260, H * 0.36) : H - 160;
 
-  ctx.globalAlpha = 0.6;
-  ctx.fillStyle = "#141414";
+  ctx.fillStyle = "rgba(14, 19, 25, 0.9)";
   ctx.fillRect(x0, y0, w, h);
-  ctx.globalAlpha = 1;
+  ctx.strokeStyle = "rgba(255,255,255,0.2)";
+  ctx.strokeRect(x0, y0, w, h);
 
-  let y = y0 + 30;
+  let y = y0 + 28;
   ctx.fillStyle = "#ffdc78";
-  ctx.font = "bold 18px system-ui";
+  ctx.font = "bold 16px system-ui";
   ctx.fillText(clip("Results: " + S.searchFor, w - 24), x0 + 12, y);
-  y += 28;
+  y += 24;
 
   for (const [i, r] of S.results.entries()) {
     ctx.fillStyle = "#fff";
-    ctx.font = "bold 16px system-ui";
+    ctx.font = "bold 14px system-ui";
     for (const line of wrap(`${i + 1}. ${r.title}`, w - 24).slice(0, 2)) {
-      if (y > y0 + h - 10) return;
-      ctx.fillText(line, x0 + 12, y); y += 20;
+      if (y > y0 + h - 12) return;
+      ctx.fillText(line, x0 + 12, y); y += 18;
     }
-    ctx.fillStyle = "#bbb";
-    ctx.font = "14px system-ui";
+    ctx.fillStyle = "#b7c2cc";
+    ctx.font = "13px system-ui";
     for (const line of wrap(r.body, w - 24).slice(0, 2)) {
-      if (y > y0 + h - 10) return;
-      ctx.fillText(line, x0 + 12, y); y += 17;
+      if (y > y0 + h - 12) return;
+      ctx.fillText(line, x0 + 12, y); y += 16;
     }
-    y += 10;
+    y += 8;
   }
 }
 
@@ -180,7 +1637,7 @@ function clip(text, maxW) {
 
 // ---------- Detection ----------
 async function detect() {
-  if (S.busy || !video.videoWidth) return;
+  if (S.busy || S.demoMode || !video.videoWidth) return;
   S.busy = true;
   try {
     const c = document.createElement("canvas");
@@ -190,13 +1647,16 @@ async function detect() {
     const res = await fetch("/detect", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ image: c.toDataURL("image/jpeg", 0.7), task: S.task }),
+      body: JSON.stringify({ image: c.toDataURL("image/jpeg", 0.7), task: S.task, profile: S.profile }),
     });
     const d = await res.json();
     S.boxes = d.boxes || [];
     S.query = d.query || S.task;
+    if (Array.isArray(d.items) && d.items.length) {
+      ingestProactiveItems(d.items);
+    }
   } catch (e) {
-    setStatus("Connection problem: " + e.message);
+    setStatus("Offline mode — using cached safety refs.");
   }
   S.busy = false;
 }
@@ -204,11 +1664,12 @@ async function detect() {
 cv.addEventListener("pointerdown", e => {
   const { dx, dy, scale } = layout;
   for (const b of S.boxes) {
-    if (!b.action) continue;
     const x1 = dx + b.x1 * scale, y1 = dy + b.y1 * scale;
     const x2 = dx + b.x2 * scale, y2 = dy + b.y2 * scale;
     if (e.clientX >= x1 && e.clientX <= x2 && e.clientY >= y1 && e.clientY <= y2) {
-      search(`${S.task} ${b.name}`.trim());
+      const ref = OFFLINE_REFS[b.name];
+      if (ref) openSourceCheck(normalizeItem({ ...ref }));
+      else search(`${S.task} ${b.name}`.trim());
       return;
     }
   }
@@ -216,7 +1677,7 @@ cv.addEventListener("pointerdown", e => {
 
 // ---------- Actions ----------
 async function search(q) {
-  if (!q) { setStatus("Say a task first, for example: task write an assignment."); return; }
+  if (!q) { setStatus("Set a task in Settings or say 'task ...' first."); return; }
   setStatus("Searching: " + q);
   try {
     const r = await fetch("/search", {
@@ -228,26 +1689,25 @@ async function search(q) {
     S.results = d.results || [];
     S.searchFor = q;
     S.showResults = true;
-    setStatus(d.error ? "Search error: " + d.error
-      : `${S.results.length} results. Say "open 1" or "read results".`);
+    setStatus(d.error ? "Search error: " + d.error : `${S.results.length} results. Say "open 1" or "read".`);
   } catch (e) {
-    setStatus("Search failed: " + e.message);
+    setStatus("Search unavailable offline.");
   }
 }
 
 function openLink(url, text) {
-  const w = window.open(url, "_blank");
+  const w = window.open(url, "_blank", "noopener,noreferrer");
   if (w) return;
   const s = $("status");
   s.textContent = "";
   const a = document.createElement("a");
-  a.href = url; a.target = "_blank"; a.textContent = "Tap to open: " + text;
+  a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = "Tap to open: " + text;
   s.appendChild(a);
 }
 
 function googleIt() {
   const q = S.query || S.task;
-  if (!q) { setStatus("Say a task first."); return; }
+  if (!q) { setStatus("Set a task first."); return; }
   openLink("https://www.google.com/search?q=" + encodeURIComponent(q), "Google results");
 }
 
@@ -262,14 +1722,13 @@ async function openLens() {
   if (!blob) { setStatus("No camera frame yet."); return; }
   const file = new File([blob], "snapshot.jpg", { type: "image/jpeg" });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: "Google Lens" }); return; }
-    catch (e) { /* cancelled, fall through */ }
+    try { await navigator.share({ files: [file], title: "Google Lens" }); return; } catch (_) {}
   }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = "lens-snapshot.jpg";
   a.click();
-  openLink("https://lens.google.com/", "Google Lens (upload the saved snapshot)");
+  openLink("https://lens.google.com/", "Google Lens");
 }
 
 function rawFrameBlob() {
@@ -283,46 +1742,34 @@ function rawFrameBlob() {
 }
 
 let micStream = null;
-
 async function getMic() {
   if (micStream) return micStream;
-  micStream = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: true, noiseSuppression: true },
-  });
+  micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   return micStream;
 }
 
 async function startRecording() {
   if (recorder && recorder.state === "recording") { setStatus("Already recording."); return; }
   let audioTrack = null;
-  try {
-    const mic = await getMic();
-    audioTrack = mic.getAudioTracks()[0];
-  } catch (e) {
-    setStatus("Microphone not available for recording: " + e.name);
-    return;
-  }
+  try { audioTrack = (await getMic()).getAudioTracks()[0]; }
+  catch (e) { setStatus("Mic unavailable: " + e.name); return; }
   const videoStream = cv.captureStream(15);
   const stream = new MediaStream([...videoStream.getVideoTracks(), audioTrack]);
-
-  const mp4 = MediaRecorder.isTypeSupported("video/mp4");
-  const type = mp4 ? "video/mp4" : "video/webm";
+  const type = MediaRecorder.isTypeSupported("video/mp4") ? "video/mp4" : "video/webm";
   chunks = [];
   recorder = new MediaRecorder(stream, { mimeType: type });
   recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
   recorder.onstop = saveRecording;
   recorder.start(1000);
-  setStatus("Recording with video and voice. Say 'stop record' to finish.");
+  $("btn-record").textContent = "Stop";
+  setStatus("Recording started. Tap Stop or say 'stop record'.");
 }
 
 async function saveRecording() {
+  $("btn-record").textContent = "Record";
   const type = recorder.mimeType || "video/webm";
   const blob = new Blob(chunks, { type });
-  if (type.includes("mp4")) {
-    download(blob, "mp4");
-    return;
-  }
-  // WebM from this browser: convert to MP4 on the server
+  if (type.includes("mp4")) { download(blob, "mp4"); return; }
   setStatus("Converting to MP4...");
   try {
     const fd = new FormData();
@@ -331,7 +1778,7 @@ async function saveRecording() {
     if (!r.ok) throw new Error(await r.text());
     download(await r.blob(), "mp4");
   } catch (e) {
-    setStatus("MP4 conversion failed, saving WebM: " + e.message.slice(0, 80));
+    setStatus("Saving WebM fallback.");
     download(blob, "webm");
   }
 }
@@ -339,9 +1786,9 @@ async function saveRecording() {
 function download(blob, ext) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `glasses-${Date.now()}.${ext}`;
+  a.download = `aiget-plus-${Date.now()}.${ext}`;
   a.click();
-  setStatus("Recording saved as ." + ext + " in your downloads.");
+  setStatus("Recording saved as ." + ext);
 }
 
 function stopRecording() {
@@ -353,8 +1800,7 @@ async function keepAwake() {
   try { await navigator.wakeLock.request("screen"); } catch (_) {}
 }
 
-// ---------- Voice: wake phrase, session mode, parallel tasks ----------
-// ---------- Voice: wake phrase, session mode, parallel tasks ----------
+// ---------- Voice ----------
 const WAKE_RE = /\b(hi|hey|hay|high|hello)[,.\s]+(glass|glasses|glases|glaze)\b/i;
 const SESSION_MS = 20000;
 const CHAT = [];
@@ -363,14 +1809,13 @@ let micRunning = false, lastResultAt = Date.now();
 
 function startVoice() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) { setStatus("Voice is not supported here. Open this page in Chrome."); return; }
+  if (!SR) { setStatus("Voice unavailable in this browser. Buttons work instead."); return; }
   rec = new SR();
   rec.continuous = true;
   rec.interimResults = false;
   rec.maxAlternatives = 3;
   rec.lang = "en-US";
-
-  rec.onstart = () => { micRunning = true; setStatus('Listening. Say "Hi Glasses" and then a command.'); };
+  rec.onstart = () => { micRunning = true; };
   rec.onresult = e => {
     lastResultAt = Date.now();
     if (speaking) return;
@@ -386,12 +1831,9 @@ function startVoice() {
     micRunning = false;
     if (e.error === "not-allowed" || e.error === "service-not-allowed") {
       listening = false;
-      setStatus("Microphone blocked. Allow the mic for this site in Chrome settings, then reload.");
-      return;
+      setStatus("Mic blocked. Use the on-screen buttons instead.");
     }
-    if (e.error !== "no-speech" && e.error !== "aborted") setStatus("Mic error: " + e.error);
   };
-
   listening = true;
   scheduleRestart(0);
   setInterval(checkSession, 1000);
@@ -400,57 +1842,53 @@ function startVoice() {
 function scheduleRestart(delay = 300) {
   if (!listening || speaking || micRunning) return;
   clearTimeout(restartTimer);
-  restartTimer = setTimeout(() => {
-    if (micRunning || speaking) return;
-    try { rec.start(); } catch (_) {}
-  }, delay);
+  restartTimer = setTimeout(() => { if (!micRunning && !speaking) { try { rec.start(); } catch (_) {} } }, delay);
 }
 
 function onHeard(text) {
-  setStatus("Heard: \"" + text + "\"");   // shows exactly what the phone understood
+  setStatus(`Heard: "${text}"`);
   const m = text.match(WAKE_RE);
   if (m) {
     session = true;
     lastCmd = Date.now();
     const rest = text.slice(m.index + m[0].length).replace(/^[\s,.!?]+/, "").trim();
     if (!rest) { say("Yes?"); return; }
-    return handle(rest);
+    return route(rest);
   }
-  if (session) return handle(text);
-  // no wake phrase and no open session: stay quiet, the status line shows what was heard
-}
-
-function handle(cmd) {
-  lastCmd = Date.now();
-  route(cmd);
+  if (session) return route(text);
 }
 
 function checkSession() {
-  if (session && Date.now() - lastCmd > SESSION_MS) {
-    session = false;
-    setStatus('Session ended. Say "Hi Glasses" to start.');
-  }
-  // Watchdog: if the speech engine silently stopped, start it again
-  if (listening && !speaking && !micRunning && Date.now() - lastResultAt > 1500) {
-    scheduleRestart(0);
-  }
-  if (speaking && !speechSynthesis.speaking) {
-    speaking = false;
-    scheduleRestart(300);
-  }
+  if (session && Date.now() - lastCmd > SESSION_MS) { session = false; }
+  if (listening && !speaking && !micRunning && Date.now() - lastResultAt > 1500) scheduleRestart(0);
+  if (speaking && !speechSynthesis.speaking) { speaking = false; scheduleRestart(300); }
 }
 
 function route(cmd) {
+  lastCmd = Date.now();
   const t = cmd.toLowerCase().trim();
-  setStatus("Command: " + cmd);
-
+  if (/^(pause|quiet|mute)/.test(t)) return togglePause(true);
+  if (/^(resume|unmute)/.test(t)) return togglePause(false);
+  if (/^undo/.test(t)) return triggerUndo();
+  if (/^(close|hide|dismiss)/.test(t)) {
+    if (S.items.length) return dismissItem(S.items[0].id);
+    S.showResults = false;
+    return;
+  }
+  if (/^check source/.test(t) && S.items.length) return openSourceCheck(S.items[0]);
+  if (/^history/.test(t)) { renderHistory(); openModal("history-modal"); return; }
   if (/\bstop (the )?record/.test(t)) return stopRecording();
   if (/\brecord/.test(t)) return startRecording();
   if (/\bgoogle/.test(t)) return googleIt();
   if (/\blens\b/.test(t)) return openLens();
   if (/^read/.test(t)) return readResults();
-  if (/^(close|hide)/.test(t)) { S.showResults = false; return; }
-  if (/^task /.test(t)) { S.task = cmd.slice(5).trim(); setStatus("Task: " + S.task); return; }
+  if (/^task /.test(t)) { applyActiveTask(cmd.slice(5).trim()); return; }
+  // Automatically treat natural task-request phrases as the active task so nearby objects guide the user
+  if (/\b(remind me|tell me how to|how to (do|perform|run|make|write)|help me (do|with|run|write)|i want to|i need to|find the|identify)\b/.test(t)) {
+    applyActiveTask(cmd);
+    chatWith(cmd);
+    return;
+  }
   if (/^search/.test(t)) {
     const rest = cmd.slice(6).replace(/^\s*for\s+/i, "").trim();
     return search(rest || S.query || S.task);
@@ -462,7 +1900,7 @@ function route(cmd) {
     }
     return say("Which number? Say open 1, open 2, and so on.");
   }
-  if (/^(quit|exit|goodbye|stop listening|turn off)\b/.test(t)) {
+  if (/^(quit|exit|goodbye|stop listening)\b/.test(t)) {
     session = false;
     return say("Goodbye. Say Hi Glasses to wake me again.");
   }
@@ -478,15 +1916,15 @@ async function chatWith(text) {
     const r = await fetch("/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ history: CHAT, task: S.task, objects }),
+      body: JSON.stringify({ history: CHAT, task: S.task, objects, profile: S.profile }),
     });
     const d = await r.json();
     CHAT.push({ role: "assistant", content: d.reply });
-    if (CHAT.length > 20) CHAT.splice(0, CHAT.length - 20);
     setStatus(d.reply);
     say(d.reply);
+    if (d.item) ingestProactiveItems([d.item]);
   } catch (e) {
-    setStatus("Chat error: " + e.message);
+    setStatus("Chat unavailable offline.");
   }
 }
 
@@ -494,7 +1932,7 @@ function say(text) {
   if (!("speechSynthesis" in window)) return;
   speaking = true;
   clearTimeout(restartTimer);
-  try { rec.abort(); } catch (_) {}
+  try { rec && rec.abort(); } catch (_) {}
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   const done = () => { speaking = false; scheduleRestart(400); };
@@ -504,22 +1942,68 @@ function say(text) {
 }
 
 function readResults() {
-  if (!S.results.length) { say("There are no results to read."); return; }
-  say(S.results.slice(0, 3).map((r, i) => `Result ${i + 1}. ${r.title}`).join(". "));
+  if (S.results.length) {
+    say(S.results.slice(0, 3).map((r, i) => `Result ${i + 1}. ${r.title}`).join(". "));
+    return;
+  }
+  if (S.items.length) {
+    const top = S.items[0];
+    say(`${top.confidence}. ${top.title}. ${top.held_by_gate ? "Check source before acting." : top.summary}`);
+    return;
+  }
+  say("There are no items or results to read.");
 }
 
-// ---------- Toolbar buttons (same actions as voice) ----------
+// ---------- Wire HUD & Toolbar ----------
+$("quiet-toggle").onclick = toggleQuiet;
+$("simple-toggle").onclick = toggleSimple;
+$("resume-inline").onclick = () => togglePause(false);
+$("task-bar").onsubmit = e => {
+  e.preventDefault();
+  applyActiveTask($("quick-task").value);
+};
+$("clear-task").onclick = () => applyActiveTask("");
+
 document.querySelectorAll("#bar button").forEach(btn => {
   btn.onclick = () => {
     const cmd = btn.dataset.cmd;
-    if (cmd === "search") search(S.task);
+    if (cmd === "pause") togglePause();
+    if (cmd === "history") { renderHistory(); openModal("history-modal"); }
+    if (cmd === "settings") openSettings();
+    if (cmd === "search") search(S.query || S.task || (S.boxes[0] && S.boxes[0].name));
+    if (cmd === "read") readResults();
     if (cmd === "google") googleIt();
     if (cmd === "lens") openLens();
     if (cmd === "record") (recorder && recorder.state === "recording") ? stopRecording() : startRecording();
-    if (cmd === "read") readResults();
-    if (cmd === "close") S.showResults = false;
+    if (cmd === "close") {
+      if (S.items.length) dismissItem(S.items[0].id);
+      else S.showResults = false;
+    }
   };
 });
+
+// Keyboard shortcuts (FR9: accessible alternative for laptop users)
+addEventListener("keydown", e => {
+  const tag = (document.activeElement && document.activeElement.tagName) || "";
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+    if (e.key === "Escape") document.querySelectorAll(".modal-backdrop.open").forEach(m => m.classList.remove("open"));
+    return;
+  }
+  const k = e.key.toLowerCase();
+  if (k === "p") togglePause();
+  else if (k === "u") triggerUndo();
+  else if (k === "h") { renderHistory(); openModal("history-modal"); }
+  else if (k === "s") toggleSimple();
+  else if (k === "escape") {
+    const open = document.querySelector(".modal-backdrop.open");
+    if (open) open.classList.remove("open");
+    else if (S.items.length) dismissItem(S.items[0].id);
+    else S.showResults = false;
+  }
+});
+
+loadPrefs();
+syncUIModes();
 </script>
 </body>
 </html>

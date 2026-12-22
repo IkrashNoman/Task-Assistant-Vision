@@ -12,6 +12,7 @@ Everything runs locally. The only external services are the **Groq API**
 
 ## Features
 
+### Baseline (Milestone 1 stand-in)
 - Live camera view with **YOLOv8 object boxes** and per-object action labels
 - **Voice wake phrase** — say **"Hi Glasses"** followed by a command
 - **Chat mode** — ask anything after the wake phrase
@@ -19,7 +20,17 @@ Everything runs locally. The only external services are the **Groq API**
 - **Google / Google Lens** shortcuts
 - **Screen + voice recording** with server-side WebM → MP4 conversion
 - Auto model fallback across Groq chat models
-- Works on a laptop webcam; works on a phone camera over HTTPS (see ngrok below)
+
+### AiGet+ Additions (Milestone 2)
+- **Source-confidence labels** on every proactive card: `✓ Sourced`, `? Check source`, `⚠ Unverified` (FR2)
+- **Safety gate** holding unverified `health`, `pet`, `medicine`, and `food_safety` claims until a source link is checked (FR1, FR3)
+- **Attention budget**: max **2 cards at once** + editable **hourly alert cap** (default 4/hr) + **Quiet mode** (FR4, FR11)
+- **One-tap & voice Pause, Dismiss, and 10-second Undo** bar (FR5)
+- **Check source** modal (≤ 2 interactions) with link, **Read aloud**, **Accept & Save**, and **Defer for later** (FR6)
+- **History & Recall Digest** drawer with search, stored locally in `localStorage` (FR7)
+- **"Why this?"** explanation panel (Trigger, Context, Limits) + editable local **Profile** (FR8)
+- **Simple mode** toggle for low-familiarity users (larger buttons, reduced clutter) + keyboard shortcuts (`P`, `U`, `H`, `S`, `Esc`) + ARIA/high-contrast accessibility (FR9, UR6, UR7)
+- **Cached offline safety references** + **Demo View (No Camera)** fallback so the prototype can be demonstrated smoothly on any laptop or mobile browser even without a webcam or smart glasses (FR10)
 
 ---
 
